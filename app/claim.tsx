@@ -2,7 +2,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import { isSupabaseConfigured } from '../src/supabase/client';
+import { HouseholdError, fetchHome, looksLikeCode, redeemCode } from '../src/households/remote';
+import { useSharingEnabled } from '../src/households/useSharedHome';
+import { useStore } from '../src/state/store';
+import { getSupabase, isSupabaseConfigured } from '../src/supabase/client';
 import {
   Body,
   Button,
@@ -29,23 +32,43 @@ import { fonts, radius, spacing, type, useTheme } from '../src/ui/theme';
  * breaks the single promise the product is built on, and breaks it silently,
  * because both records look fine on their own.
  *
- * Redeeming a code becomes the `accept_transfer` and `accept_invitation`
- * database functions in step 5 of docs/SUPABASE-PLAN.md. Until then this screen
- * shows what the codes do and says plainly that it cannot redeem one yet,
- * rather than pretending to.
+ * A code is redeemed by the `accept_invitation` or `accept_transfer` database
+ * function (step 5 of docs/SUPABASE-PLAN.md), which checks it was sent to the
+ * signed-in address. The home then arrives with its household and ownership
+ * history; its equipment and history follow once sync exists (step 6).
  */
 export default function Claim() {
   const theme = useTheme();
   const router = useRouter();
   const hasServer = isSupabaseConfigured();
+  const signedIn = useSharingEnabled();
+  const applyServerHome = useStore((s) => s.applyServerHome);
   const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+
+  const redeem = async () => {
+    if (!looksLikeCode(code) || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const client = getSupabase();
+      const { homeId } = await redeemCode(client, code);
+      applyServerHome({ ...(await fetchHome(client, homeId)), makeActive: true });
+      router.replace('/(tabs)');
+    } catch (err) {
+      setError(err instanceof HouseholdError ? err.message : 'That code did not work. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Screen gap={spacing.lg}>
       <View style={{ gap: spacing.sm, marginTop: spacing.lg }}>
         <Title>Join a home that already exists</Title>
         <Small>
-          Paste the code from your transfer link or invitation. You will join the record this
+          Enter the code from your transfer or invitation. You will join the record this
           building already has, rather than starting a second one for it.
         </Small>
       </View>
@@ -54,17 +77,32 @@ export default function Claim() {
         label="Transfer or invitation code"
         value={code}
         onChangeText={setCode}
-        placeholder="DW-XXXXXX"
+        placeholder="XXXX-XXXX-XXXX"
         autoCapitalize="characters"
       />
 
-      <Notice tone="attention" icon="construct-outline">
-        {hasServer
-          ? 'Redeeming a code is not available in this build yet. It arrives with shared households, soon.'
-          : 'This build keeps everything on the device, so there is nowhere to redeem a code.'}
-      </Notice>
+      {error ? <Notice tone="attention" icon="alert-circle-outline">{error}</Notice> : null}
 
-      <Button label="Redeem code" onPress={() => {}} disabled full />
+      {!hasServer ? (
+        <Notice tone="attention" icon="construct-outline">
+          This build keeps everything on the device, so there is nowhere to redeem a code.
+        </Notice>
+      ) : signedIn ? (
+        <Button
+          label="Join this home"
+          onPress={() => void redeem()}
+          disabled={!looksLikeCode(code)}
+          loading={busy}
+          full
+        />
+      ) : (
+        <>
+          <Notice icon="mail-outline">
+            Sign in first, with the email address the code was sent to. Only that address can use it.
+          </Notice>
+          <Button label="Sign in to continue" onPress={() => router.push('/auth/email?then=claim')} full />
+        </>
+      )}
 
       <Divider />
 

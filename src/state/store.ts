@@ -153,6 +153,19 @@ interface StoreState {
     },
   ) => void;
 
+  /* Shared homes (Supabase) */
+  /**
+   * Takes in a home as the server holds it: the home, everyone on it and its
+   * ownership history replace whatever this device had for it. Fields the
+   * server does not hold (the photo) are kept.
+   */
+  applyServerHome: (params: {
+    home: Home;
+    memberships: Membership[];
+    ownership: OwnershipPeriod[];
+    makeActive?: boolean;
+  }) => void;
+
   /* Household */
   addMember: (input: {
     displayName: string;
@@ -355,7 +368,25 @@ export const useStore = create<StoreState>()(
       waitlist: [],
       hydrated: false,
 
-      signIn: (account) => set({ account }),
+      /*
+       * A device-only account's homes become the signed-in person's. Pending
+       * rows are people invited on this device, not the person signing in, so
+       * they are left as they are.
+       */
+      signIn: (account) =>
+        set((state) => {
+          const previous = state.account?.id;
+          const local = (id: string | undefined) => !!id && id !== account.id && !id.startsWith('per_');
+          const adopt = (m: Membership) =>
+            !m.pending && (m.accountId === previous || local(m.accountId)) ? { ...m, accountId: account.id } : m;
+          return {
+            account,
+            memberships: state.memberships.map(adopt),
+            ownership: state.ownership.map((o) =>
+              o.accountId && (o.accountId === previous || local(o.accountId)) ? { ...o, accountId: account.id } : o,
+            ),
+          };
+        }),
 
       /*
        * Signing out clears the session, not the records. On a device-local
@@ -540,6 +571,21 @@ export const useStore = create<StoreState>()(
               : state.paymentMethods,
             careVisits: billing ? billing.careVisits : state.careVisits,
             charges: loadedCharges,
+          };
+        }),
+
+      applyServerHome: ({ home, memberships, ownership, makeActive = false }) =>
+        set((state) => {
+          const existing = state.properties.find((p) => p.id === home.id);
+          const merged: Home = existing ? { ...existing, ...home, photoUri: existing.photoUri } : home;
+          return {
+            properties: existing
+              ? state.properties.map((p) => (p.id === home.id ? merged : p))
+              : [...state.properties, merged],
+            memberships: [...state.memberships.filter((m) => m.propertyId !== home.id), ...memberships],
+            ownership: [...state.ownership.filter((o) => o.propertyId !== home.id), ...ownership],
+            activePropertyId: makeActive || !state.activePropertyId ? home.id : state.activePropertyId,
+            assistantMessages: makeActive ? [] : state.assistantMessages,
           };
         }),
 

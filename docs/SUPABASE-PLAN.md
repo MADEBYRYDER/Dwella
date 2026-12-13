@@ -475,6 +475,7 @@ The Express server stays in the repo and keeps working until step 12, so nothing
   - the session survives restarting the app
 
 **Step 4b: Sign in with Google and Apple.**
+- **Deferred (December 2026)** until the Apple Developer Program membership is set up. Apple's App Store rules mean Google and Apple ship together, so both wait. Step 5 onward uses email sign-in and does not depend on this step.
 - **Before this step:** an Apple Developer Program membership and a Google Cloud project.
 - Create the Google OAuth clients (web, iOS, Android) and the Apple App ID, Services ID and `.p8` key. Turn on both providers and manual identity linking in Supabase. Add the redirect addresses.
 - Native sign-in on the phone, through `@react-native-google-signin/google-signin` and `expo-apple-authentication` with `signInWithIdToken`. Redirect sign-in on the web, with `detectSessionInUrl` on for the web only.
@@ -491,6 +492,13 @@ The Express server stays in the repo and keeps working until step 12, so nothing
 - Postgres functions: `create_home` (with the address duplicate check), `create_invitation`, `accept_invitation`, `set_member_role`, `remove_member`, `create_transfer`, `accept_transfer`.
 - Connect the household screens, the transfer flow, and `app/claim.tsx`, so codes really join a home.
 - Invitation and transfer emails are queued in `notifications`. Until `notify` exists in step 10, they show in the dev project's queue table.
+- As built:
+  - Invitation and transfer codes are 12 characters (`XXXX-XXXX-XXXX`), single use, tied to one verified email, and stored only hashed. Until step 10 sends email, the person who made the code sees it in the app and passes it on.
+  - An invited person appears straight away as a pending member. Someone with no login yet gets a people row that their login links to when they sign up.
+  - `create_home` keeps the phone's home id and, when free, its public id, and is safe to repeat. A home is registered the first time its household or transfer screen opens while signed in. The sample home never is.
+  - The free subscription that `create_home` should add waits for the `subscriptions` table in step 8.
+  - Errors carry their own codes (DW401, DW403, DW404, DW409, DW410, DW422) and are worded for people.
+  - A person who joins or buys sees the home, its household and its ownership history. The equipment and history arrive with sync in step 6, which also clears a seller's phone.
 - *Done when:*
   - an owner on one phone invites a member on another, who joins the same home
   - an owner transfers a home to a buyer, who receives it with the same public id
