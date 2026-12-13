@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import type { ImagePayload } from '../ai/schemas';
-import { authHeaders } from '../auth/session';
+import { authHeaders } from '../supabase/session';
 import type { ServiceRequest } from '../core/types';
 import {
   statusResponseSchema,

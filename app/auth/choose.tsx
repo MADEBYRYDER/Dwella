@@ -5,7 +5,7 @@ import {
   PROVIDER_UNAVAILABLE,
   providerAvailable,
   type IdentityProvider,
-} from '../../src/auth/client';
+} from '../../src/auth/providers';
 import { useSetupDraft } from '../../src/state/setupDraft';
 import { Body, Row, Screen, Small, Tertiary, Title, Touchable } from '../../src/ui/components';
 import { useDialog } from '../../src/ui/dialog';

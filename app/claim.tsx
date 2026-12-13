@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import { isAccountsServerConfigured } from '../src/auth/client';
+import { isSupabaseConfigured } from '../src/supabase/client';
 import {
   Body,
   Button,
@@ -29,15 +29,15 @@ import { fonts, radius, spacing, type, useTheme } from '../src/ui/theme';
  * breaks the single promise the product is built on, and breaks it silently,
  * because both records look fine on their own.
  *
- * The transfer and invitation endpoints are already built and tested in
- * `server/` (`/transfers/accept`, `/invitations/accept`). What is missing is the
- * app authenticating against them, so this screen shows what the codes do and
- * says plainly that it cannot redeem one yet rather than pretending to.
+ * Redeeming a code becomes the `accept_transfer` and `accept_invitation`
+ * database functions in step 5 of docs/SUPABASE-PLAN.md. Until then this screen
+ * shows what the codes do and says plainly that it cannot redeem one yet,
+ * rather than pretending to.
  */
 export default function Claim() {
   const theme = useTheme();
   const router = useRouter();
-  const hasServer = isAccountsServerConfigured();
+  const hasServer = isSupabaseConfigured();
   const [code, setCode] = useState('');
 
   return (
@@ -60,8 +60,8 @@ export default function Claim() {
 
       <Notice tone="attention" icon="construct-outline">
         {hasServer
-          ? 'Redeeming a code needs the app to sign in to the accounts server, which is not wired up in this build. The server accepts these codes today — the app cannot yet hand it one.'
-          : 'No accounts server is configured on this build, so there is nowhere to redeem a code. Both flows below are built and tested server-side.'}
+          ? 'Redeeming a code is not available in this build yet. It arrives with shared households, soon.'
+          : 'This build keeps everything on the device, so there is nowhere to redeem a code.'}
       </Notice>
 
       <Button label="Redeem code" onPress={() => {}} disabled full />
