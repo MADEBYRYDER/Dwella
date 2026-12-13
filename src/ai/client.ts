@@ -13,7 +13,7 @@ import {
   type ScanRequestBody,
   type ScanResult,
 } from './schemas';
-import { authHeaders } from '../auth/session';
+import { authHeaders } from '../supabase/session';
 import {
   SHAPES,
   SampleUnavailableError,

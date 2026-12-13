@@ -18,11 +18,13 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useSessionWatch } from '../src/supabase/useSessionWatch';
 import { DialogProvider } from '../src/ui/dialog';
 import { fonts, useTheme } from '../src/ui/theme';
 
 export default function RootLayout() {
   const theme = useTheme();
+  useSessionWatch();
 
   /*
    * Only the weights the type scale actually names.

@@ -54,7 +54,7 @@ import {
   type WaitlistEntry,
 } from '../core/waitlist';
 import { SAMPLE_HOME_PHOTO } from '../data/sampleHomePhoto';
-import { setSessionToken } from '../auth/session';
+import { endSession } from '../supabase/session';
 import { newId, nowISO } from './ids';
 
 /**
@@ -364,8 +364,8 @@ export const useStore = create<StoreState>()(
        * indefensible. Deleting data is `resetEverything`, which says so.
        */
       signOut: () => {
-        // The server session goes with the account; the record stays.
-        void setSessionToken(undefined);
+        // The Supabase session goes with the account; the record stays.
+        void endSession();
         set({ account: undefined });
       },
 

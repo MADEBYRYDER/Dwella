@@ -2,12 +2,16 @@ import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import {
-  AuthError,
-  isAccountsServerConfigured,
-  requestCode,
-  verifyCode,
-} from '../../src/auth/client';
-import { setSessionToken } from '../../src/auth/session';
+  CODE_LENGTH,
+  EmailSignInError,
+  guessDisplayName,
+  isPlausibleEmail,
+  loadSignedInAccount,
+  normaliseEmail,
+  readCodeInput,
+  requestEmailCode,
+  verifyEmailCode,
+} from '../../src/auth/emailSignIn';
 import { newId } from '../../src/state/ids';
 import { useSetupDraft } from '../../src/state/setupDraft';
 import { useStore } from '../../src/state/store';
@@ -23,9 +27,8 @@ import {
   Title,
   Touchable,
 } from '../../src/ui/components';
+import { getSupabase, isSupabaseConfigured } from '../../src/supabase/client';
 import { fonts, radius, spacing, tabular, type, useTheme } from '../../src/ui/theme';
-
-const CODE_LENGTH = 6;
 
 /**
  * Email sign-in, without a password.
@@ -35,7 +38,11 @@ const CODE_LENGTH = 6;
  * they downloaded the app for, and the app can ask for it later, once, from
  * someone who has a reason to answer.
  *
- * When no accounts server is configured the code step does not appear at all.
+ * The code comes from Supabase Auth (src/auth/emailSignIn.ts). While the
+ * project still uses Supabase's built-in mailer, the email carries a link
+ * instead of a code, and the code field takes that link pasted.
+ *
+ * When Supabase is not configured the code step does not appear at all.
  * Showing a code field and accepting anything, or generating a code the app
  * itself invented and calling it "sent", would teach people that the code means
  * nothing. The screen says the account is being kept on the device and moves on.
@@ -46,16 +53,16 @@ export default function EmailSignIn() {
   const signIn = useStore((s) => s.signIn);
   const draft = useSetupDraft();
 
-  const hasServer = isAccountsServerConfigured();
+  const hasServer = isSupabaseConfigured();
   const [email, setEmail] = useState('');
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [hint, setHint] = useState<string | undefined>();
   const codeInput = useRef<TextInput>(null);
 
-  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const emailValid = isPlausibleEmail(email);
+  const entered = readCodeInput(code);
 
   const land = (displayName: string, accountId: string, address: string) => {
     signIn({
@@ -77,47 +84,36 @@ export default function EmailSignIn() {
   const submitEmail = async () => {
     if (!emailValid || busy) return;
     setError(undefined);
-    const address = email.trim().toLowerCase();
-    /*
-     * The part before the @ is a better first guess at a name than "You", and
-     * it is one the owner can change without ever having been asked for it.
-     * Capitalised, because "Good morning, ryder" reads as a database field and
-     * the greeting is the first sentence the app ever says to somebody.
-     */
-    const guessedName = address
-      .split('@')[0]!
-      .replace(/[._-]+/g, ' ')
-      .trim()
-      .replace(/\b\p{Ll}/gu, (c) => c.toUpperCase());
+    const address = normaliseEmail(email);
 
     if (!hasServer) {
-      land(guessedName || 'You', newId('acct'), address);
+      land(guessDisplayName(address), newId('acct'), address);
       return;
     }
 
     setBusy(true);
     try {
-      const result = await requestCode(address);
-      setHint(result.code ? `Development build — your code is ${result.code}.` : result.detail);
+      await requestEmailCode(getSupabase(), address);
       setStep('code');
       setTimeout(() => codeInput.current?.focus(), 250);
     } catch (err) {
-      setError(err instanceof AuthError ? err.message : 'Could not send a code.');
+      setError(err instanceof EmailSignInError ? err.message : 'Could not send a code.');
     } finally {
       setBusy(false);
     }
   };
 
   const submitCode = async () => {
-    if (code.length !== CODE_LENGTH || busy) return;
+    if (entered.kind === 'incomplete' || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      const session = await verifyCode(email.trim(), code);
-      await setSessionToken(session.token);
-      land(session.account.displayName, session.account.id, session.account.email ?? email.trim());
+      const client = getSupabase();
+      await verifyEmailCode(client, email, code);
+      const account = await loadSignedInAccount(client);
+      land(account.displayName, account.id, account.email ?? normaliseEmail(email));
     } catch (err) {
-      setError(err instanceof AuthError ? err.message : 'That code did not work.');
+      setError(err instanceof EmailSignInError ? err.message : 'That code did not work.');
       setCode('');
     } finally {
       setBusy(false);
@@ -143,7 +139,10 @@ export default function EmailSignIn() {
         <TextInput
           ref={codeInput}
           value={code}
-          onChangeText={(next) => setCode(next.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+          onChangeText={(next) =>
+            // Digits only, unless a sign-in link was pasted (built-in mailer, see above).
+            setCode(/^\s*https?:/i.test(next) ? next.trim() : next.replace(/\D/g, '').slice(0, CODE_LENGTH))
+          }
           keyboardType="number-pad"
           textContentType="oneTimeCode"
           autoComplete="one-time-code"
@@ -159,8 +158,9 @@ export default function EmailSignIn() {
               borderColor: error ? theme.red : theme.border,
               paddingVertical: spacing.lg,
               textAlign: 'center',
-              fontSize: 30,
-              letterSpacing: 10,
+              // A pasted link is long; a code is six large digits.
+              fontSize: entered.kind === 'link' ? 13 : 30,
+              letterSpacing: entered.kind === 'link' ? 0 : 10,
               color: theme.text,
               fontFamily: fonts.sans[700],
             },
@@ -169,12 +169,12 @@ export default function EmailSignIn() {
         />
 
         {error ? <Notice tone="attention" icon="alert-circle-outline">{error}</Notice> : null}
-        {hint ? <Tertiary>{hint}</Tertiary> : null}
+        <Tertiary>Got a sign-in link instead of a code? Copy the link and paste it here.</Tertiary>
 
         <Button
           label="Continue"
           onPress={() => void submitCode()}
-          disabled={code.length !== CODE_LENGTH}
+          disabled={entered.kind === 'incomplete'}
           loading={busy}
           full
         />
@@ -223,7 +223,7 @@ export default function EmailSignIn() {
 
       {!hasServer ? (
         <Notice icon="phone-portrait-outline">
-          No accounts server is configured on this build, so your account is created on this device
+          Accounts are not set up on this build, so your account is created on this device
           and no code is sent. Everything else works exactly the same — the record, the scan, the
           schedule are all local anyway.
         </Notice>

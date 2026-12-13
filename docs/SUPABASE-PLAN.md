@@ -29,7 +29,7 @@ Each one is needed by the build step shown. A recommendation is given for each.
 
 | # | Decision | Needed by | Recommendation |
 |---|---|---|---|
-| D1 | Which email service sends codes, invitations and reminders | Step 4a | Resend or Postmark. Supabase's built-in email is only for testing and sends very few messages an hour. |
+| D1 | Which email service sends codes, invitations and reminders | Step 4a (now testing on the built-in mailer until a domain is chosen) | Resend or Postmark. Supabase's built-in email is only for testing, sends very few messages an hour, reaches only team members, and can't send a code on the free plan (see "Email codes"). |
 | D2 | Hand-built sync, or a sync service such as PowerSync | Step 6 | Hand-built (described below). Dwella's data is small and mostly add-only, so a service adds cost and a dependency for little gain. |
 | D3 | Can someone use Dwella without signing in? | Step 6 | Yes, as today: the record stays on the phone until they sign in, then uploads. |
 | D4 | Address service for matching homes (one building, one record) | Step 5 for basic matching, the handoff for full matching | Basic matching on a cleaned-up address to start. Choose Smarty or Google Places before the Keyward handoff. |
@@ -238,6 +238,11 @@ Passkeys come later (below). There is no sign-in by text message.
 - `signInWithOtp({ email })`, then `verifyOtp`. The email template is changed to send the six-digit code rather than a link. Dwella's current screen already expects a code.
 - Six digits, the same as today. Set Supabase's rate limits for sending and checking codes in the dashboard to roughly match today's (five codes an hour per address).
 - Needs the email service (D1) connected to Supabase Auth as its mail server. The built-in mailer is for testing only.
+- **Until D1, the email holds a link, not a code.** On the free plan with Supabase's built-in mailer, the email templates can't be changed, and the default sign-in email carries a link. So the code field also accepts that link, pasted, and verifies the token inside it (`src/auth/emailSignIn.ts`). Once D1 is connected:
+  - set the template from `supabase/templates/email_code.html` (uncomment `auth.email.template` in `supabase/config.jsonc` and run `supabase config push`)
+  - remove the paste-a-link hint from `app/auth/email.tsx`
+- **The built-in mailer only delivers to members of the Supabase organization's team**, and only a few emails an hour. Test with a team member's address.
+- **Settings live in `supabase/config.jsonc`** and are applied with `npx supabase config push`: six digits, 10-minute expiry, one email per address per minute, and 30 code checks per 5 minutes per IP address. Run `npx supabase config pull` first if the dashboard was changed by hand.
 
 ### Sign in with Google
 
