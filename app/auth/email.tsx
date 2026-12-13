@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import {
@@ -50,6 +50,8 @@ import { fonts, radius, spacing, tabular, type, useTheme } from '../../src/ui/th
 export default function EmailSignIn() {
   const theme = useTheme();
   const router = useRouter();
+  // `then=claim`: signing in on the way to redeeming a code, so go back there.
+  const { then } = useLocalSearchParams<{ then?: string }>();
   const signIn = useStore((s) => s.signIn);
   const draft = useSetupDraft();
 
@@ -78,6 +80,10 @@ export default function EmailSignIn() {
      * after they made the account reads as the app having lost their answer.
      * Somebody signing in cold still needs to give one.
      */
+    if (then === 'claim') {
+      router.replace('/claim');
+      return;
+    }
     router.replace(draft.address ? '/setup/relationship' : '/setup/address');
   };
 

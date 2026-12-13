@@ -1,10 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
+import { isPlausibleEmail } from '../../src/auth/emailSignIn';
 import { canTransferProperty } from '../../src/core/account';
 import { isISODate, today } from '../../src/core/dates';
 import { buildHomeRecordReport, renderReportText } from '../../src/core/engine/transfer';
 import { formatMoney } from '../../src/core/money';
+import { HouseholdError, offerTransfer } from '../../src/households/remote';
+import { useSharedHome, useSharingEnabled } from '../../src/households/useSharedHome';
+import { getSupabase } from '../../src/supabase/client';
 import { usePlan } from '../../src/state/plan';
 import {
   useHomeRecord,
@@ -35,7 +39,7 @@ import {
 import { useDialog } from '../../src/ui/dialog';
 import { shareText } from '../../src/ui/platform';
 import { PlusGate } from '../../src/ui/plus';
-import { spacing, useTheme } from '../../src/ui/theme';
+import { fonts, spacing, type, useTheme } from '../../src/ui/theme';
 
 /**
  * The Home Record.
@@ -61,6 +65,33 @@ export default function HomeRecordScreen() {
   const [transferring, setTransferring] = useState(false);
   const [buyerName, setBuyerName] = useState('');
   const [saleDate, setSaleDate] = useState(today());
+  /*
+   * Signed in through Supabase, a transfer is an offer to the buyer's email:
+   * nothing changes until they accept with the code, and then they receive
+   * this same home, public id and all. Otherwise it is the device-only
+   * transfer below, as before.
+   */
+  const sharing = useSharingEnabled();
+  const shared = useSharedHome(sharing ? record?.home.id : undefined);
+  const [buyerEmail, setBuyerEmail] = useState('');
+  const [offer, setOffer] = useState<{ email: string; code: string } | undefined>();
+  const [busy, setBusy] = useState(false);
+
+  const sendOffer = async () => {
+    if (!record || busy) return;
+    setBusy(true);
+    try {
+      const email = buyerEmail.trim().toLowerCase();
+      const { code } = await offerTransfer(getSupabase(), record.home.id, email, saleDate);
+      setOffer({ email, code });
+      setTransferring(false);
+      await shared.refresh();
+    } catch (err) {
+      void alert('Could not start the transfer', err instanceof HouseholdError ? err.message : 'Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
   /*
    * Permission and standing are both required. A renter or a letting agent who
    * created this record administers it — and must never be offered the button
@@ -264,7 +295,57 @@ export default function HomeRecordScreen() {
           </>
         ) : null}
 
-        {canTransfer ? (
+        {offer ? (
+          <>
+            <Divider />
+            <BodyStrong>Transfer offered to {offer.email}</BodyStrong>
+            <Small>
+              Give the buyer this code. They sign in to Dwella with {offer.email}, choose "Join a home
+              that already exists", and enter it. Until they do, nothing changes and the home stays
+              yours. Offering again replaces this code.
+            </Small>
+            <Text selectable style={[type.title, { color: theme.text, letterSpacing: 2, fontFamily: fonts.sans[700] }]}>
+              {offer.code}
+            </Text>
+            <Tertiary>It works once, only for that address, and expires in 30 days.</Tertiary>
+          </>
+        ) : null}
+
+        {canTransfer && sharing ? (
+          transferring ? (
+            <>
+              <Divider />
+              <Field
+                label="The buyer's email"
+                value={buyerEmail}
+                onChangeText={setBuyerEmail}
+                placeholder="buyer@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                hint="Only someone signed in with this address can accept."
+              />
+              <Field label="Date of sale" value={saleDate} onChangeText={setSaleDate} placeholder="YYYY-MM-DD" />
+              <Notice icon="information-circle-outline">
+                When the buyer accepts, your ownership period closes on this date, theirs opens, and you
+                and your household lose access. Your costs, notes and private entries stay with you.
+              </Notice>
+              <Button
+                label="Offer the transfer"
+                disabled={!isPlausibleEmail(buyerEmail) || !isISODate(saleDate)}
+                loading={busy}
+                onPress={() => void sendOffer()}
+              />
+              <Button label="Cancel" variant="ghost" onPress={() => setTransferring(false)} />
+            </>
+          ) : (
+            <Button
+              label={offer ? 'Offer it again' : 'Transfer this home record'}
+              icon="swap-horizontal-outline"
+              variant="secondary"
+              onPress={() => setTransferring(true)}
+            />
+          )
+        ) : canTransfer ? (
           transferring ? (
             <>
               <Divider />

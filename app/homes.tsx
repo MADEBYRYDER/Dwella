@@ -251,6 +251,13 @@ export default function Homes() {
           </Touchable>
       </Enter>
 
+      <Touchable onPress={() => router.push('/claim')} scaleTo={0.98}>
+        <Row gap={5} justify="center">
+          <Small>Invited to a home, or bought one kept in Dwella?</Small>
+          <Text style={[type.smallStrong, { color: theme.blue }]}>Join with a code</Text>
+        </Row>
+      </Touchable>
+
       <Card onPress={() => router.push('/billing')}>
         <Row justify="space-between">
           <View style={{ flex: 1 }}>

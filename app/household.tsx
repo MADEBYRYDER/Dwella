@@ -8,7 +8,16 @@ import {
   canRemoveMember,
   type Role,
 } from '../src/core/account';
+import { isPlausibleEmail } from '../src/auth/emailSignIn';
 import { formatDate } from '../src/core/dates';
+import {
+  HouseholdError,
+  changeMemberRole,
+  inviteMember,
+  removeMemberRemote,
+} from '../src/households/remote';
+import { useSharedHome, useSharingEnabled } from '../src/households/useSharedHome';
+import { getSupabase } from '../src/supabase/client';
 import { usePlan } from '../src/state/plan';
 import { useHousehold, useOwnership, usePermissions, useStore } from '../src/state/store';
 import {
@@ -44,6 +53,11 @@ import { fonts, spacing, type, useTheme } from '../src/ui/theme';
  * question when adding someone is never "who" — it is "how much of my house am
  * I handing them". Spelling that out at the point of the decision is the
  * difference between a permission model and a permissions dialog.
+ *
+ * Signed in through Supabase, the household is the server's: adding someone
+ * sends an invitation with a code, and roles and removals go through the
+ * database functions, which apply the same rules (step 5 of
+ * docs/SUPABASE-PLAN.md). Otherwise it is kept on this device, as before.
  */
 export default function Household() {
   const theme = useTheme();
@@ -55,7 +69,27 @@ export default function Household() {
   const updateRole = useStore((s) => s.updateMemberRole);
   const removeMember = useStore((s) => s.removeMember);
   const memberships = useStore((s) => s.memberships);
+  const activePropertyId = useStore((s) => s.activePropertyId);
   const { confirm, alert } = useDialog();
+  const sharing = useSharingEnabled();
+  const shared = useSharedHome(activePropertyId);
+  const [busy, setBusy] = useState(false);
+  const [invited, setInvited] = useState<{ name: string; email: string; code: string } | undefined>();
+
+  /** Runs a server change, then reloads the household; failures are shown, not swallowed. */
+  const remote = async (title: string, change: () => Promise<void>): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await change();
+      await shared.refresh();
+      return true;
+    } catch (err) {
+      void alert(title, err instanceof HouseholdError ? err.message : 'Something went wrong. Try again.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -64,8 +98,23 @@ export default function Household() {
 
   const mayManage = can('manage_members');
 
-  const submit = () => {
-    addMember({ displayName: name.trim(), email: email.trim() || undefined, role });
+  const submit = async () => {
+    if (sharing) {
+      if (!activePropertyId) return;
+      const invitee = { name: name.trim(), email: email.trim().toLowerCase() };
+      let code = '';
+      const ok = await remote('Could not invite them', async () => {
+        ({ code } = await inviteMember(getSupabase(), activePropertyId, {
+          email: invitee.email,
+          displayName: invitee.name,
+          role,
+        }));
+      });
+      if (!ok) return;
+      setInvited({ ...invitee, code });
+    } else {
+      addMember({ displayName: name.trim(), email: email.trim() || undefined, role });
+    }
     setName('');
     setEmail('');
     setRole('member');
@@ -81,6 +130,32 @@ export default function Household() {
           and revoked per property, so someone you add here sees nothing about your other homes.
         </Small>
       </View>
+
+      {shared.status === 'error' ? (
+        <Notice tone="attention" icon="cloud-offline-outline">
+          {shared.error ?? 'Could not reach Dwella.'} The household below is this device's last copy.
+        </Notice>
+      ) : null}
+
+      {invited ? (
+        <Enter>
+          <Card>
+            <SectionTitle title={`Invitation for ${invited.name}`} />
+            <Body>
+              Give {invited.name} this code. They sign in to Dwella with {invited.email}, choose "Join a
+              home that already exists", and enter it.
+            </Body>
+            <Text selectable style={[type.title, { color: theme.text, letterSpacing: 2, fontFamily: fonts.sans[700] }]}>
+              {invited.code}
+            </Text>
+            <Tertiary>
+              It works once, only for that address, and expires in 14 days. Dwella will also email it to
+              them once its email service is set up.
+            </Tertiary>
+            <Button label="Done" variant="ghost" onPress={() => setInvited(undefined)} />
+          </Card>
+        </Enter>
+      ) : null}
 
       {/* Who has access */}
       <View style={{ gap: spacing.md }}>
@@ -119,7 +194,9 @@ export default function Household() {
                   <Tertiary>{ROLE_BLURB[member.role]}</Tertiary>
                   {member.pending ? (
                     <Tertiary style={{ color: theme.amber }}>
-                      Invitation not sent — this build has no way to reach them yet.
+                      {sharing
+                        ? 'Invited. Waiting for them to join with their code.'
+                        : 'Invitation not sent — this build has no way to reach them yet.'}
                     </Tertiary>
                   ) : null}
                   {member.expiresAt ? (
@@ -135,7 +212,16 @@ export default function Household() {
                       key={option}
                       label={ROLE_LABEL[option]}
                       selected={member.role === option}
-                      onPress={() => updateRole(member.id, option)}
+                      onPress={() => {
+                        if (busy || member.role === option) return;
+                        if (sharing) {
+                          void remote('Could not change their role', () =>
+                            changeMemberRole(getSupabase(), member.id, option),
+                          );
+                        } else {
+                          updateRole(member.id, option);
+                        }
+                      }}
                     />
                   ))}
                   <Touchable
@@ -153,7 +239,12 @@ export default function Household() {
                         cancelLabel: 'Keep',
                         destructive: true,
                       }).then((ok) => {
-                        if (ok) removeMember(member.id);
+                        if (!ok) return;
+                        if (sharing) {
+                          void remote('Could not remove them', () => removeMemberRemote(getSupabase(), member.id));
+                        } else {
+                          removeMember(member.id);
+                        }
                       });
                     }}
                     scaleTo={0.96}
@@ -191,7 +282,11 @@ export default function Household() {
               onChangeText={setEmail}
               keyboardType="email-address"
               placeholder="adrienne@example.com"
-              hint="Where their invitation will go once invitations are live."
+              hint={
+                sharing
+                  ? 'They join by signing in with this address and entering the code you get next.'
+                  : 'Where their invitation will go once invitations are live.'
+              }
             />
             <Tertiary>WHAT THEY CAN DO</Tertiary>
             <View style={{ gap: spacing.sm }}>
@@ -212,7 +307,13 @@ export default function Household() {
                 </Touchable>
               ))}
             </View>
-            <Button label="Add them" onPress={submit} disabled={name.trim().length === 0} full />
+            <Button
+              label={sharing ? 'Invite them' : 'Add them'}
+              onPress={() => void submit()}
+              disabled={name.trim().length === 0 || (sharing && !isPlausibleEmail(email))}
+              loading={busy}
+              full
+            />
             <Button label="Cancel" variant="ghost" onPress={() => setAdding(false)} />
           </Card>
         </Enter>
